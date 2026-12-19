@@ -1,0 +1,6 @@
+# Serves the static app inside the Compose network. TLS and security headers
+# are added by the edge Caddy in the anon-fb repository.
+:8080 {
+	root * /srv
+	file_server
+}
