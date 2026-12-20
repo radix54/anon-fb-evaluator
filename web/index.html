@@ -8,10 +8,89 @@
 </head>
 <body>
   <main>
-    <h1>Feedback rounds</h1>
-    <p id="status">Loading…</p>
+    <header>
+      <h1>Feedback rounds</h1>
+      <button id="sign-out" type="button" hidden>Sign out</button>
+    </header>
+    <p id="status" role="status">Loading…</p>
+
+    <section id="signed-out" hidden>
+      <p>Sign in with your Evaluator account to create rounds and read their
+        results. Results are decrypted in this page with your key file and
+        never leave it.</p>
+      <button id="sign-in" type="button">Sign in</button>
+    </section>
+
+    <section id="rounds" hidden>
+      <h2>Your rounds</h2>
+      <p id="no-rounds" hidden>You have not created a round yet.</p>
+      <table id="round-table">
+        <thead>
+          <tr><th>Opens</th><th>Closes</th><th>State</th><th>Key fingerprint</th><th></th></tr>
+        </thead>
+        <tbody id="round-list"></tbody>
+      </table>
+      <button id="new-round" type="button">New round</button>
+    </section>
+
+    <section id="create" hidden>
+      <h2>New round</h2>
+      <form id="create-form">
+        <label for="opens-at">Opens</label>
+        <input id="opens-at" type="datetime-local" required>
+        <label for="closes-at">Closes</label>
+        <input id="closes-at" type="datetime-local" required>
+        <p class="hint">Every enrolled Participant is in the round's ring. The
+          round closes only at this time: nobody can close it early.</p>
+        <button id="make-key" type="button">Create the round key</button>
+
+        <div id="key-step" hidden>
+          <p>Round key fingerprint: <code id="new-fingerprint"></code></p>
+          <p class="warning">The key file is the only way to read this round.
+            It has no passphrase: anyone who copies it can read every item. If
+            you lose it, nobody can read the round. Keep it on your own
+            computer.</p>
+          <button id="save-key" type="button">Save the key file</button>
+          <label class="check"><input id="saved" type="checkbox" disabled>
+            I saved the key file</label>
+          <button id="create-round" type="submit" disabled>Create the round</button>
+        </div>
+      </form>
+      <button id="cancel-create" type="button">Back to the rounds</button>
+    </section>
+
+    <section id="created" hidden>
+      <h2>Round created</h2>
+      <dl>
+        <dt>Round</dt><dd><code id="created-rid"></code></dd>
+        <dt>Key fingerprint</dt><dd><code id="created-fingerprint"></code></dd>
+      </dl>
+      <p class="hint">Share the fingerprint with the team through another
+        channel. Participants see it before they send, and should not send if
+        it differs.</p>
+      <button id="created-back" type="button">Back to the rounds</button>
+    </section>
+
+    <section id="result" hidden>
+      <h2>Round result</h2>
+      <dl>
+        <dt>Round</dt><dd><code id="result-rid"></code></dd>
+        <dt>Closes</dt><dd id="result-closes"></dd>
+        <dt>State</dt><dd id="result-state"></dd>
+        <dt>Key fingerprint</dt><dd><code id="result-fingerprint"></code></dd>
+      </dl>
+      <p id="notice"></p>
+      <div id="open-key" hidden>
+        <label for="key-file">Choose this round's key file</label>
+        <input id="key-file" type="file">
+      </div>
+      <div id="output"></div>
+      <button id="download-csv" type="button" hidden>Save as CSV</button>
+      <button id="result-back" type="button">Back to the rounds</button>
+    </section>
   </main>
   <script src="wasm_exec.js"></script>
+  <script src="oidc.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
