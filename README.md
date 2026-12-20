@@ -5,7 +5,7 @@
 Evaluator web app: creates the round's ML-KEM-768 key and key file, verifies, links and decrypts results in Go WebAssembly.
 
 Part of the anonymous feedback system (anon-fb). See the architecture and
-crypto protocol spec for the design; decision numbers (D1-D20) refer to it.
+crypto protocol spec for the design; decision numbers (D1-D27) refer to it.
 
 
     Served from its own origin, `evaluator.localhost`, so it shares no storage with
