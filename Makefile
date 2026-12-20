@@ -15,7 +15,7 @@ SHELLCHECK_IMAGE ?= koalaman/shellcheck:v0.12.0
 # The files the CI shell job checks.
 SH_FILES = $$(git ls-files '*.sh' '.githooks/*')
 
-.PHONY: all init test vet lint vuln shellcheck fuzz tidy hooks
+.PHONY: all init test vet lint vuln shellcheck fuzz tidy hooks wasm
 
 all: vet test
 
@@ -57,6 +57,15 @@ fuzz:
 
 tidy:
 	$(GO) mod tidy
+
+# The WebAssembly module, which the targets above skip: build it, then vet,
+# lint and test its bindings in Node.js through Go's go_js_wasm_exec.
+WASM_EXEC = $(shell $(GO) env GOROOT)/lib/wasm/go_js_wasm_exec
+wasm:
+	GOOS=js GOARCH=wasm $(GO) build -o /dev/null ./cmd/wasm
+	GOOS=js GOARCH=wasm $(GO) vet ./cmd/wasm
+	GOOS=js GOARCH=wasm golangci-lint run ./cmd/wasm
+	GOOS=js GOARCH=wasm $(GO) test -count=1 -exec="$(WASM_EXEC)" ./cmd/wasm
 
 # Enables the commit-msg hook in .githooks here and in every submodule.
 hooks:
