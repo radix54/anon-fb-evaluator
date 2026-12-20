@@ -1,20 +1,156 @@
 //go:build js && wasm
 
-// Command wasm exposes the Evaluator crypto to the page as globalThis.anonfb.
+// Command wasm exposes the Evaluator's cryptography to the page as
+// globalThis.anonfb. The page makes every request; this module makes the
+// round key, opens the key file, and verifies and decrypts a round's result.
+// Each function returns a plain object; a failure returns {error: message}.
+// The plaintext it returns stays in the page (Evaluator step 7).
 package main
 
-import "syscall/js"
+import (
+	"encoding/base64"
+	"errors"
+	"syscall/js"
 
-func notImplemented(js.Value, []js.Value) any {
-	return map[string]any{"error": "not implemented"}
-}
+	"github.com/radix54/anon-fb-evaluator/internal/evaluator"
+	protocol "github.com/radix54/anon-fb-protocol"
+)
+
+var (
+	// errNoKey means no key file is open: none was chosen, or the last one
+	// already decrypted its round.
+	errNoKey = errors.New("evaluator: open the round's key file first")
+	// errHash means the page passed something other than an H(pk_E).
+	errHash = errors.New("evaluator: expected a round's pk_e_hash in base64")
+)
+
+// held is the opened key file, from openKeyFile until its round is
+// decrypted. It lives in this module's memory only, never in the page's
+// storage.
+var held evaluator.Key
 
 func main() {
 	js.Global().Set("anonfb", js.ValueOf(map[string]any{
-		"version":          "0.1.0-dev",
-		"generateRoundKey": js.FuncOf(notImplemented), // -> pk_E and the key file: the plain 64-byte sk_E seed (D7)
-		"openKeyFile":      js.FuncOf(notImplemented), // key file + round's H(pk_E) -> sk_E held in memory, or a mismatch error (D25)
-		"verifyAndDecrypt": js.FuncOf(notImplemented), // round result -> verified, grouped, decrypted items
+		"version":          "0.1.0",
+		"generateRoundKey": js.FuncOf(generateRoundKey),
+		"fingerprint":      js.FuncOf(fingerprint),
+		"openKeyFile":      js.FuncOf(openKeyFile),
+		"verifyAndDecrypt": js.FuncOf(verifyAndDecrypt),
 	}))
 	select {}
+}
+
+// generateRoundKey() makes a new round key pair (round creation steps 2 and
+// 3). It returns {keyFile, publicKey, fingerprint}: the 64-byte key file as a
+// Uint8Array for the page to save, pk_E in base64 for POST
+// /api/rounds/v1/rounds, and the fingerprint to show. The module keeps no
+// copy of the key file.
+func generateRoundKey(js.Value, []js.Value) any {
+	rk, err := evaluator.GenerateRoundKey()
+	if err != nil {
+		return fail(err)
+	}
+	file := js.Global().Get("Uint8Array").New(len(rk.KeyFile))
+	js.CopyBytesToJS(file, rk.KeyFile)
+	clear(rk.KeyFile)
+	return map[string]any{
+		"keyFile":     file,
+		"publicKey":   base64.StdEncoding.EncodeToString(rk.EvaluatorKey),
+		"fingerprint": evaluator.Fingerprint(rk.Hash),
+	}
+}
+
+// fingerprint(hash) returns {fingerprint} for a round's pk_e_hash in base64,
+// as round-service lists it.
+func fingerprint(_ js.Value, args []js.Value) any {
+	h, err := hashArg(args, 0)
+	if err != nil {
+		return fail(err)
+	}
+	return map[string]any{"fingerprint": evaluator.Fingerprint(h)}
+}
+
+// openKeyFile(file, hash) checks that the key file, a Uint8Array, belongs to
+// the round whose pk_e_hash in base64 is hash (Evaluator step 2), and keeps
+// it in this module. A key file held before is erased. It returns
+// {fingerprint}.
+func openKeyFile(_ js.Value, args []js.Value) any {
+	if len(args) < 1 || !args[0].InstanceOf(js.Global().Get("Uint8Array")) {
+		return fail(evaluator.ErrKeyFile)
+	}
+	h, err := hashArg(args, 1)
+	if err != nil {
+		return fail(err)
+	}
+	file := make([]byte, args[0].Length())
+	js.CopyBytesToGo(file, args[0])
+	defer clear(file)
+	k, err := evaluator.OpenKeyFile(file, h[:])
+	if err != nil {
+		return fail(err)
+	}
+	held.Erase()
+	held = k
+	return map[string]any{"fingerprint": evaluator.Fingerprint(k.Hash)}
+}
+
+// verifyAndDecrypt(result) runs Evaluator steps 3 to 6 on the body of GET
+// /api/rounds/v1/rounds/{rid}/result with the held key file, then erases the
+// key. It returns {state, threshold, authors, hidden, invalid, items, csv};
+// each item is {position, author, message, receipt, problem}, and csv is the
+// export the page offers to save. A failure keeps the key.
+func verifyAndDecrypt(_ js.Value, args []js.Value) any {
+	if held.Seed == nil {
+		return fail(errNoKey)
+	}
+	if len(args) < 1 || args[0].Type() != js.TypeString {
+		return fail(evaluator.ErrResult)
+	}
+	res, err := evaluator.VerifyAndDecrypt([]byte(args[0].String()), held)
+	if err != nil {
+		return fail(err)
+	}
+	held.Erase()
+	csv, err := res.CSV()
+	if err != nil {
+		return fail(err)
+	}
+	items := make([]any, len(res.Items))
+	for i, it := range res.Items {
+		items[i] = map[string]any{
+			"position": it.Position,
+			"author":   it.Author,
+			"message":  it.Message,
+			"receipt":  it.Receipt,
+			"problem":  it.Problem,
+		}
+	}
+	return map[string]any{
+		"state":     res.State,
+		"threshold": res.Threshold,
+		"authors":   res.Authors,
+		"hidden":    res.Hidden,
+		"invalid":   res.Invalid,
+		"items":     items,
+		"csv":       string(csv),
+	}
+}
+
+// hashArg returns argument i, a base64 string, as an H(pk_E).
+func hashArg(args []js.Value, i int) ([protocol.HashSize]byte, error) {
+	var h [protocol.HashSize]byte
+	if i >= len(args) || args[i].Type() != js.TypeString {
+		return h, errHash
+	}
+	b, err := base64.StdEncoding.DecodeString(args[i].String())
+	if err != nil || len(b) != len(h) {
+		return h, errHash
+	}
+	copy(h[:], b)
+	return h, nil
+}
+
+// fail returns err as the {error} object the page shows.
+func fail(err error) map[string]any {
+	return map[string]any{"error": err.Error()}
 }
