@@ -2,16 +2,69 @@
 
 # anon-fb-evaluator
 
-Evaluator web app: creates the round's ML-KEM-768 key and key file, verifies, links and decrypts results in Go WebAssembly.
+Evaluator web app: creates the round's ML-KEM-1024 key and key file, verifies, links and decrypts results in Go WebAssembly.
 
 Part of the anonymous feedback system (anon-fb). See the architecture and
 crypto protocol spec for the design; decision numbers (D1-D27) refer to it.
 
+Served from its own origin, `evaluator.localhost`, so it shares no storage with
+the Participant app (D13). sk_E exists only in memory and in the downloaded key
+file (D7).
 
-    Served from its own origin, `evaluator.localhost`, so it shares no storage with
-    the Participant app (D13). sk_E exists only in memory and in the downloaded key
-    file (D7).
+## How it works
 
+1. Sign-in: the OIDC authorization code flow with PKCE (S256) against
+   Keycloak, client `apocm-evaluator`. The tokens stay in the page's memory.
+   The page lists the Evaluator's rounds with `GET /api/rounds/v1/rounds`.
+2. New round: the module makes the ML-KEM-1024 key pair. The page offers the
+   64-byte key file, warns that it has no passphrase, and sends
+   `POST /api/rounds/v1/rounds` only after the Evaluator confirms the file is
+   saved. It then shows the round id and the fingerprint to share with the
+   team.
+3. Result: `GET /api/rounds/v1/rounds/{rid}/result`. A round that is not
+   published, was discarded (fewer than t Participants) or is past retention
+   shows its state and nothing else. For a published round the Evaluator
+   chooses the key file; the module checks it against the round's H(pk_E),
+   then verifies, links and decrypts every item, trusting none of the
+   server's checks:
+   - an item whose envelope, header or signature fails is shown as invalid
+     and counts for no author;
+   - valid items are grouped by link tag as Author 1 to k, numbered by first
+     position in the shuffled batch;
+   - if k < t, nothing is shown;
+   - each item is decrypted with strict unpadding, and its text is checked
+     again.
+4. The plaintext stays in the page. The CSV export is made in the browser; a
+   message that a spreadsheet would run as a formula gets a leading `'`.
+
+## WebAssembly API
+
+The module sets `globalThis.anonfb`. A failure returns `{error}`.
+
+| Function | Returns |
+| --- | --- |
+| `generateRoundKey()` | `{keyFile, publicKey, fingerprint}`: the key file as a `Uint8Array`, pk_E in base64 |
+| `fingerprint(hash)` | `{fingerprint}` for a round's `pk_e_hash`, as 8 groups of 4 hex digits |
+| `openKeyFile(file, hash)` | `{fingerprint}`. Keeps the key file in the module if it matches the round |
+| `verifyAndDecrypt(resultJSON)` | `{state, threshold, authors, hidden, invalid, items, csv}` |
+
+Each item is `{position, author, message, receipt, problem}`; `author` is 0
+for an invalid item. The module keeps no copy of a new key file. An opened key
+file lives in the module's memory until its round is decrypted, then is
+erased; a failed decryption keeps it.
+
+## Layout
+
+| Path | Contents |
+| --- | --- |
+| `internal/evaluator` | The round key, the key file check, Evaluator steps 3 to 6, the CSV export |
+| `cmd/wasm` | The `globalThis.anonfb` bindings, tested in Node.js |
+| `web/` | The page: `index.html`, `app.js`, `oidc.js` (sign-in), `style.css` |
+| `internal/evaluator/testdata/golden-v1.json` | anon-fb-protocol's golden vector, which must decrypt to its message |
+
+The Dockerfile builds `app.wasm`, adds Go's `wasm_exec.js` and serves both with
+`web/` from Caddy. The edge Caddy in the anon-fb repository adds TLS and the
+security headers.
 
 ## Development
 
@@ -21,6 +74,7 @@ make vet test   # vet and run the tests
 make lint       # golangci-lint
 make shellcheck # ShellCheck (native if installed, else Docker)
 make fuzz       # run every fuzz target for FUZZTIME (default 30s)
+make wasm       # build, vet and lint the WebAssembly module; test it in Node.js
 ```
 
 ## Authors
