@@ -3,7 +3,7 @@ module github.com/radix54/anon-fb-evaluator
 go 1.27
 
 require (
-	github.com/radix54/anon-fb-protocol v0.0.0-20261220171423-8bb537f46393
+	github.com/radix54/anon-fb-protocol v0.0.0-20261228093037-9eeccad236ab
 	github.com/radix54/crypto-envelope v0.0.0-20261220164116-031eefcc0801
 	github.com/radix54/crypto-lrs v0.0.0-20261220171228-b881ce8904df
 )
