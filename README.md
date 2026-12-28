@@ -35,7 +35,7 @@ the Participant app. sk_E exists only in memory and in the downloaded key file.
      again.
 4. The plaintext stays in the page. The CSV export is made in the browser; a
    part of a message that a spreadsheet could run as a formula gets a leading
-   `'`, whatever separator the spreadsheet uses.
+   `'`, also after a comma or a semicolon, where a spreadsheet may split it.
 
 ## WebAssembly API
 

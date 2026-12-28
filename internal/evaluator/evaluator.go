@@ -213,7 +213,8 @@ func label(checks []checked) []int {
 }
 
 // open reads one valid item: it decapsulates and decrypts under the header,
-// removes the padding strictly, and checks the text again. It returns the message, or the problem that stops it.
+// removes the padding strictly, and checks the text again. It returns the
+// message, or the problem that stops it.
 func open(seed []byte, c checked) (message, problem string) {
 	p, err := kem.Open(seed, c.env.C0, c.env.CT, c.hdr)
 	if err != nil {

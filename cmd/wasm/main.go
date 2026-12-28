@@ -40,10 +40,10 @@ func main() {
 	select {}
 }
 
-// generateRoundKey() makes a new round key pair. It returns {keyFile, publicKey, fingerprint}: the 64-byte key file as a
-// Uint8Array for the page to save, pk_E in base64 for POST
-// /api/rounds/v1/rounds, and the fingerprint to show. The module keeps no
-// copy of the key file.
+// generateRoundKey() makes a new round key pair. It returns {keyFile,
+// publicKey, fingerprint}: the 64-byte key file as a Uint8Array for the page to
+// save, pk_E in base64 for POST /api/rounds/v1/rounds, and the fingerprint to
+// show. The module keeps no copy of the key file.
 func generateRoundKey(js.Value, []js.Value) any {
 	rk, err := evaluator.GenerateRoundKey()
 	if err != nil {
