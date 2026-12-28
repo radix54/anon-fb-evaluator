@@ -3,11 +3,11 @@ package evaluator
 import (
 	"bytes"
 	"encoding/csv"
+	"regexp"
 	"strconv"
-	"strings"
 )
 
-// CSV returns the shown items as CSV, made in the browser (Evaluator step 7):
+// CSV returns the shown items as CSV, made in the browser:
 // a header row, then one row per item with its position, author, receipt,
 // message and problem. A hidden result has the header row only.
 func (r Result) CSV() ([]byte, error) {
@@ -30,13 +30,15 @@ func (r Result) CSV() ([]byte, error) {
 	return b.Bytes(), w.Error()
 }
 
-// cell keeps a spreadsheet from running a message as a formula (CSV
-// injection): a message that starts with =, +, - or @ gets a leading
-// apostrophe. Messages hold no tab or carriage return, the other two
+// formulaStart finds =, +, - or @ wherever a spreadsheet may see the start of a
+// cell: at the start of the message, but also after a semicolon, comma, quote
+// or line break, since a spreadsheet set to another separator splits the
+// message there. Messages hold no tab or carriage return, the other two
 // characters that can start a formula.
+var formulaStart = regexp.MustCompile(`(^|[;,"\n])( *)([=+@-])`)
+
+// cell keeps a spreadsheet from running part of a message as a formula (CSV
+// injection), by an apostrophe in front.
 func cell(s string) string {
-	if s != "" && strings.ContainsRune("=+-@", rune(s[0])) {
-		return "'" + s
-	}
-	return s
+	return formulaStart.ReplaceAllString(s, "${1}${2}'${3}")
 }

@@ -6,7 +6,7 @@
 "use strict";
 
 (() => {
-  const CLIENT_ID = "apocm-evaluator";
+  const oidc = OIDC("apocm-evaluator");
   const API = {
     rounds: "/api/rounds/v1/rounds",
     result: (rid) => `/api/rounds/v1/rounds/${encodeURIComponent(rid)}/result`,
@@ -14,8 +14,10 @@
   // What round-service's error codes mean to an Evaluator.
   const MESSAGES = {
     round_overlap: "Another round overlaps these times. Only one round can be open at a time.",
-    round_too_short: "The round is too short: it must stay open for the minimum round span.",
+    round_too_short: "The round is too short: it must stay open for at least 24 hours, or longer if your administrator set a higher minimum.",
+    round_too_long: "The round is too long: it can stay open for at most 90 days. Check the year of both dates.",
     ring_too_small: "Too few Participants are enrolled for a round.",
+    ring_too_large: "Too many Participants are enrolled for one round. Ask your administrator to raise the limit.",
     invalid_key: "round-service refused the round key.",
     forbidden: "This round belongs to another Evaluator.",
     not_found: "There is no such round.",
@@ -27,12 +29,11 @@
     open: "The round is open. Its items can be read after it closes.",
     closing: "The round has closed and is being tallied. Try again in a minute.",
     discarded:
-      "Fewer Participants than the threshold took part, so the round was discarded and its items destroyed. Nothing can be shown.",
-    published: "The items were deleted when the retention period ended.",
+      "Too few Participants were enrolled when it opened, or too few took part, so the round was discarded and its items destroyed. Nothing can be shown.",
+    published: "The items were deleted, because the retention period has ended.",
   };
   const $ = (id) => document.getElementById(id);
 
-  let tokens = null; // {access, id} from Keycloak, in memory only
   let newKey = null; // the round key being created: {keyFile, publicKey, fingerprint}
   let result = null; // {text, round} of the round being read
   let csv = null; // the decrypted round as CSV, until the page leaves it
@@ -41,7 +42,7 @@
   function show(section, status = "") {
     for (const s of ["signed-out", "rounds", "create", "created", "result"]) $(s).hidden = s !== section;
     $("status").textContent = status;
-    $("sign-out").hidden = tokens === null;
+    $("sign-out").hidden = !oidc.signedIn();
   }
 
   // loadModule starts the WebAssembly module, which sets globalThis.anonfb.
@@ -49,13 +50,6 @@
     const go = new Go();
     const { instance } = await WebAssembly.instantiateStreaming(fetch("app.wasm"), go.importObject);
     go.run(instance);
-  }
-
-  // authed sends a request with the access token to round-service.
-  function authed(path, method = "GET", body = undefined) {
-    const headers = { Authorization: `Bearer ${tokens.access}` };
-    if (body !== undefined) headers["Content-Type"] = "application/json";
-    return fetch(path, { method, headers, body, cache: "no-store" });
   }
 
   // problem turns a failed answer into a sentence.
@@ -103,11 +97,7 @@
   async function loadRounds() {
     forgetResult();
     show(null, "Fetching your rounds…");
-    const resp = await authed(API.rounds);
-    if (resp.status === 401) {
-      await OIDC.signIn(CLIENT_ID);
-      return;
-    }
+    const resp = await oidc.authed(API.rounds);
     if (resp.status === 403) {
       show(null, "This account is not an Evaluator.");
       return;
@@ -150,7 +140,7 @@
     show("create");
   }
 
-  // makeKey creates the round key in the module (round creation step 2).
+  // makeKey creates the round key in the module.
   function makeKey() {
     if (!$("opens-at").value || !$("closes-at").value) {
       $("status").textContent = "Set when the round opens and closes first.";
@@ -164,31 +154,44 @@
   }
 
   // saveKey offers the key file; the round can be created only once the
-  // Evaluator confirms it is saved (round creation step 3).
+  // Evaluator confirms it is saved.
   function saveKey() {
     const name = `round-key-${newKey.fingerprint.split(" ").slice(0, 2).join("")}.key`;
     save(newKey.keyFile, name, "application/octet-stream");
     $("saved").disabled = false;
   }
 
-  // create sends the round to round-service (round creation step 4).
+  // create sends the round to round-service, once per click.
   async function create() {
     if (!newKey || !$("saved").checked) return;
     show("create", "Creating the round…");
-    const resp = await authed(
-      API.rounds,
-      "POST",
-      JSON.stringify({
+    $("create-round").disabled = true;
+    try {
+      await postRound();
+    } catch (err) {
+      // fetch throws a TypeError when no answer comes back.
+      if (err instanceof TypeError) {
+        throw new Error("The server could not be reached. The round may exist already: look at your rounds before you try again.");
+      }
+      if (oidc.signedIn()) throw err;
+      forgetKey();
+      throw new Error("Your session ended. Sign in again and create the round with a new key: the key file you saved belongs to no round.");
+    } finally {
+      $("create-round").disabled = false;
+    }
+  }
+
+  // postRound sends the round and shows what became of it.
+  async function postRound() {
+    const resp = await oidc.authed(API.rounds, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
         opens_at: new Date($("opens-at").value).toISOString(),
         closes_at: new Date($("closes-at").value).toISOString(),
         pk_e: newKey.publicKey,
       }),
-    );
-    if (resp.status === 401) {
-      forgetKey();
-      show(null, "Your session ended. Sign in again and create the round with a new key: the key file you saved belongs to no round.");
-      return;
-    }
+    });
     if (resp.status !== 201) {
       // The key stays: the Evaluator can change the times and try again with
       // the file already saved.
@@ -206,7 +209,7 @@
   async function loadResult(rid) {
     forgetResult();
     show(null, "Fetching the result…");
-    const resp = await authed(API.result(rid));
+    const resp = await oidc.authed(API.result(rid));
     if (!resp.ok) throw new Error(await problem(resp));
     const text = await resp.text();
     const parsed = JSON.parse(text);
@@ -226,8 +229,8 @@
     show("result");
   }
 
-  // openKey reads the chosen key file, checks it against the round (Evaluator
-  // step 2), then verifies, links and decrypts the items (steps 3 to 6).
+  // openKey reads the chosen key file, checks it against the round, then
+  // verifies, links and decrypts the items.
   async function openKey() {
     const file = $("key-file").files[0];
     if (!file || !result) return;
@@ -245,7 +248,7 @@
   }
 
   // render shows the decrypted round: one block per author, then the invalid
-  // items, or nothing at all below the threshold (Evaluator steps 4 and 5).
+  // items, or nothing at all below the threshold.
   function render(res) {
     const out = [];
     const note = (text, cls) => {
@@ -293,21 +296,23 @@
     return article;
   }
 
-  // run calls an action and shows its failure in the status line.
+  // run calls an action and shows its failure in the status line. After the end
+  // of the session it also offers to sign in again.
   const run = (action) => () =>
     Promise.resolve()
       .then(action)
       .catch((err) => {
-        $("status").textContent = err.message;
+        if (oidc.signedIn()) $("status").textContent = err.message;
+        else show("signed-out", err.message);
         console.error(err);
       });
 
   async function main() {
-    $("sign-in").addEventListener("click", run(() => OIDC.signIn(CLIENT_ID)));
+    $("sign-in").addEventListener("click", run(oidc.signIn));
     $("sign-out").addEventListener("click", () => {
       forgetKey();
       forgetResult();
-      OIDC.signOut(CLIENT_ID, tokens && tokens.id);
+      oidc.signOut();
     });
     $("new-round").addEventListener("click", run(startCreate));
     $("make-key").addEventListener("click", run(makeKey));
@@ -330,8 +335,7 @@
       if (csv !== null) save(csv, `round-${result.round.rid}.csv`, "text/csv");
     });
     await loadModule();
-    tokens = await OIDC.finish(CLIENT_ID);
-    if (tokens === null) {
+    if (!(await oidc.finish())) {
       show("signed-out");
       return;
     }

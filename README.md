@@ -4,25 +4,24 @@
 
 Evaluator web app: creates the round's ML-KEM-1024 key and key file, verifies, links and decrypts results in Go WebAssembly.
 
-Part of the anonymous feedback system (anon-fb). See the architecture and
-crypto protocol spec for the design; decision numbers (D1-D27) refer to it.
+Part of the anonymous feedback system (anon-fb).
 
 Served from its own origin, `evaluator.localhost`, so it shares no storage with
-the Participant app (D13). sk_E exists only in memory and in the downloaded key
-file (D7).
+the Participant app. sk_E exists only in memory and in the downloaded key file.
 
 ## How it works
 
 1. Sign-in: the OIDC authorization code flow with PKCE (S256) against
    Keycloak, client `apocm-evaluator`. The tokens stay in the page's memory.
-   The page lists the Evaluator's rounds with `GET /api/rounds/v1/rounds`.
+   An expired access token is renewed with the refresh token. The page lists the Evaluator's rounds with `GET /api/rounds/v1/rounds`.
 2. New round: the module makes the ML-KEM-1024 key pair. The page offers the
    64-byte key file, warns that it has no passphrase, and sends
    `POST /api/rounds/v1/rounds` only after the Evaluator confirms the file is
    saved. It then shows the round id and the fingerprint to share with the
-   team.
+   team. A round lasts from 24 hours to 90 days and cannot be cancelled. Its
+   ring is whoever is enrolled when it opens.
 3. Result: `GET /api/rounds/v1/rounds/{rid}/result`. A round that is not
-   published, was discarded (fewer than t Participants) or is past retention
+   published, was discarded (a ring too small, or fewer than t authors) or is past retention
    shows its state and nothing else. For a published round the Evaluator
    chooses the key file; the module checks it against the round's H(pk_E),
    then verifies, links and decrypts every item, trusting none of the
@@ -35,7 +34,8 @@ file (D7).
    - each item is decrypted with strict unpadding, and its text is checked
      again.
 4. The plaintext stays in the page. The CSV export is made in the browser; a
-   message that a spreadsheet would run as a formula gets a leading `'`.
+   part of a message that a spreadsheet could run as a formula gets a leading
+   `'`, whatever separator the spreadsheet uses.
 
 ## WebAssembly API
 
@@ -57,9 +57,10 @@ erased; a failed decryption keeps it.
 
 | Path | Contents |
 | --- | --- |
-| `internal/evaluator` | The round key, the key file check, Evaluator steps 3 to 6, the CSV export |
+| `internal/evaluator` | The round key, the key file check, the reading of a round, the CSV export |
 | `cmd/wasm` | The `globalThis.anonfb` bindings, tested in Node.js |
 | `web/` | The page: `index.html`, `app.js`, `oidc.js` (sign-in), `style.css` |
+| `test/` | Tests of `oidc.js` in Node.js, run by `page_test.go` |
 | `internal/evaluator/testdata/golden-v1.json` | anon-fb-protocol's golden vector, which must decrypt to its message |
 
 The Dockerfile builds `app.wasm`, adds Go's `wasm_exec.js` and serves both with

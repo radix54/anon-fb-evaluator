@@ -52,7 +52,7 @@ func TestRoundKey(t *testing.T) {
 		t.Fatalf("openKeyFile = %v", opened)
 	}
 	other := protocol.PKEHash([]byte("another key"))
-	if opened := call(openKeyFile, file, base64.StdEncoding.EncodeToString(other[:])); opened["error"] != evaluator.ErrWrongKey.Error() {
+	if opened := call(openKeyFile, file, base64.StdEncoding.EncodeToString(other[:])); opened["error"] != "This key file belongs to another round." {
 		t.Fatalf("openKeyFile for another round = %v", opened)
 	}
 }
@@ -81,7 +81,7 @@ func TestDecryptGoldenVector(t *testing.T) {
 	if csv := out["csv"].(string); !strings.Contains(csv, "Author 1,"+g.receipt) {
 		t.Fatalf("csv = %q", csv)
 	}
-	if again := call(verifyAndDecrypt, result); again["error"] != errNoKey.Error() {
+	if again := call(verifyAndDecrypt, result); again["error"] != fail(errNoKey)["error"] {
 		t.Fatalf("a second decryption without the key file: %v", again)
 	}
 }

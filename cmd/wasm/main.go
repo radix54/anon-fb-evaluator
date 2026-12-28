@@ -4,12 +4,13 @@
 // globalThis.anonfb. The page makes every request; this module makes the
 // round key, opens the key file, and verifies and decrypts a round's result.
 // Each function returns a plain object; a failure returns {error: message}.
-// The plaintext it returns stays in the page (Evaluator step 7).
+// The plaintext it returns stays in the page.
 package main
 
 import (
 	"encoding/base64"
 	"errors"
+	"strings"
 	"syscall/js"
 
 	"github.com/radix54/anon-fb-evaluator/internal/evaluator"
@@ -31,7 +32,6 @@ var held evaluator.Key
 
 func main() {
 	js.Global().Set("anonfb", js.ValueOf(map[string]any{
-		"version":          "0.1.0",
 		"generateRoundKey": js.FuncOf(generateRoundKey),
 		"fingerprint":      js.FuncOf(fingerprint),
 		"openKeyFile":      js.FuncOf(openKeyFile),
@@ -40,8 +40,7 @@ func main() {
 	select {}
 }
 
-// generateRoundKey() makes a new round key pair (round creation steps 2 and
-// 3). It returns {keyFile, publicKey, fingerprint}: the 64-byte key file as a
+// generateRoundKey() makes a new round key pair. It returns {keyFile, publicKey, fingerprint}: the 64-byte key file as a
 // Uint8Array for the page to save, pk_E in base64 for POST
 // /api/rounds/v1/rounds, and the fingerprint to show. The module keeps no
 // copy of the key file.
@@ -56,7 +55,7 @@ func generateRoundKey(js.Value, []js.Value) any {
 	return map[string]any{
 		"keyFile":     file,
 		"publicKey":   base64.StdEncoding.EncodeToString(rk.EvaluatorKey),
-		"fingerprint": evaluator.Fingerprint(rk.Hash),
+		"fingerprint": protocol.Fingerprint(rk.Hash),
 	}
 }
 
@@ -67,12 +66,12 @@ func fingerprint(_ js.Value, args []js.Value) any {
 	if err != nil {
 		return fail(err)
 	}
-	return map[string]any{"fingerprint": evaluator.Fingerprint(h)}
+	return map[string]any{"fingerprint": protocol.Fingerprint(h)}
 }
 
 // openKeyFile(file, hash) checks that the key file, a Uint8Array, belongs to
-// the round whose pk_e_hash in base64 is hash (Evaluator step 2), and keeps
-// it in this module. A key file held before is erased. It returns
+// the round whose pk_e_hash in base64 is hash, and keeps it in this
+// module. A key file held before is erased. It returns
 // {fingerprint}.
 func openKeyFile(_ js.Value, args []js.Value) any {
 	if len(args) < 1 || !args[0].InstanceOf(js.Global().Get("Uint8Array")) {
@@ -91,10 +90,10 @@ func openKeyFile(_ js.Value, args []js.Value) any {
 	}
 	held.Erase()
 	held = k
-	return map[string]any{"fingerprint": evaluator.Fingerprint(k.Hash)}
+	return map[string]any{"fingerprint": protocol.Fingerprint(k.Hash)}
 }
 
-// verifyAndDecrypt(result) runs Evaluator steps 3 to 6 on the body of GET
+// verifyAndDecrypt(result) verifies, links and decrypts the body of GET
 // /api/rounds/v1/rounds/{rid}/result with the held key file, then erases the
 // key. It returns {state, threshold, authors, hidden, invalid, items, csv};
 // each item is {position, author, message, receipt, problem}, and csv is the
@@ -150,7 +149,12 @@ func hashArg(args []js.Value, i int) ([protocol.HashSize]byte, error) {
 	return h, nil
 }
 
-// fail returns err as the {error} object the page shows.
+// fail returns err as {error}, a sentence for the page to show: without the
+// package name in front, with a capital letter and a full stop.
 func fail(err error) map[string]any {
-	return map[string]any{"error": err.Error()}
+	_, msg, ok := strings.Cut(err.Error(), ": ")
+	if !ok || msg == "" {
+		msg = err.Error()
+	}
+	return map[string]any{"error": strings.ToUpper(msg[:1]) + msg[1:] + "."}
 }

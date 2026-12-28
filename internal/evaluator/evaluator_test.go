@@ -50,16 +50,6 @@ func TestGenerateRoundKey(t *testing.T) {
 	}
 }
 
-func TestFingerprint(t *testing.T) {
-	g := loadGolden(t)
-	var h [protocol.HashSize]byte
-	copy(h[:], unhex(t, g.PKEHash))
-	// The Participant app's test pins the same string for the same key.
-	if got, want := Fingerprint(h), "fcb4 466f 818b bdae c4c7 20cd aa9f 994e"; got != want {
-		t.Fatalf("Fingerprint = %q, want %q", got, want)
-	}
-}
-
 func TestOpenKeyFile(t *testing.T) {
 	r := newRound(t, 3)
 	file := bytes.Clone(r.key.KeyFile)

@@ -50,9 +50,15 @@ func TestCell(t *testing.T) {
 		"-1":        "'-1",
 		"@SUM(A1)":  "'@SUM(A1)",
 		"a=b":       "a=b",
-		" =1":       " =1",
+		" =1":       " '=1",
+		"a - b":     "a - b",
 		"plain":     "plain",
 		"'=quoted'": "'=quoted'",
+		// With ; as the separator, each of these used to start a formula.
+		"ok;=1+1;":     "ok;'=1+1;",
+		"x\n=1+1;":     "x\n'=1+1;",
+		"x;\"=1+1;":    "x;\"'=1+1;",
+		"a, +1;  @b;-": "a, '+1;  '@b;'-",
 	} {
 		if got := cell(in); got != want {
 			t.Errorf("cell(%q) = %q, want %q", in, got, want)
